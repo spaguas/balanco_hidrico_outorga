@@ -1,0 +1,121 @@
+
+name: Deploy Automático - Balanço Hídrico Outorga
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-balanco_hidrico-outorga
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publicar aplicação em produção
+
+    runs-on:
+      - self-hosted
+      - linux
+      - producao
+      - balanco-hidrico-outorga
+
+    timeout-minutes: 15
+
+    env:
+      DEPLOY_DIR: /home/daee/apps/balanco_hidrico_outorga
+
+    steps:
+      - name: Obter versão do repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verificar ambiente de deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Verificando ambiente..."
+
+          test -d "$DEPLOY_DIR"
+          test -w "$DEPLOY_DIR"
+
+          command -v rsync
+          command -v git
+
+          echo "Servidor: $(hostname)"
+          echo "Usuário: $(whoami)"
+          echo "Destino: $DEPLOY_DIR"
+
+      - name: Gerar versão dos assets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p js
+
+          SHA=$(git rev-parse --short HEAD)
+
+          printf "window.BALANCO_ASSETS_V = '%s';\n" \
+            "$SHA" > js/asset-version.js
+
+          echo "Versão dos assets: $SHA"
+
+      - name: Publicar arquivos
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Iniciando sincronização..."
+
+          rsync -av \
+            --omit-dir-times \
+            --delay-updates \
+            --no-owner \
+            --no-group \
+            --no-perms \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='.claude/' \
+            --exclude='.cursor/' \
+            --exclude='.vscode/' \
+            --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='node_modules/' \
+            --exclude='uploads/' \
+            --exclude='storage/' \
+            --exclude='logs/' \
+            --exclude='*.log' \
+            ./ "$DEPLOY_DIR/"
+
+          echo "Sincronização concluída."
+
+      - name: Verificar versão publicada
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmp \
+            js/asset-version.js \
+            "$DEPLOY_DIR/js/asset-version.js"
+
+          echo "Arquivos de versão conferidos."
+
+      - name: Registrar versão do deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          printf '%s\n' "$GITHUB_SHA" \
+            > "$DEPLOY_DIR/.deploy-version"
+
+          echo "Deploy concluído com sucesso."
+          echo "Commit publicado: $GITHUB_SHA"
+          echo "Data: $(date -Is)"
